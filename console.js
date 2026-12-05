@@ -80,12 +80,12 @@ export function createConsole(app, callbacks) {
     <div id="step-title" style="font-size:15px;font-weight:800;color:${C.accent};margin-top:6px">① 取板 PICK</div>
     <div id="step-desc" style="font-size:10.5px;color:${C.ink};line-height:1.4;height:30px;margin-top:2px"></div>
     <div id="step-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:6px">
-      <div class="step-pill" data-s="0">① 取板</div>
-      <div class="step-pill" data-s="1">② 转板90°</div>
-      <div class="step-pill" data-s="2">③ 对板</div>
-      <div class="step-pill" data-s="3">④ 推板顶出</div>
-      <div class="step-pill" data-s="4">⑤ B端接板</div>
-      <div class="step-pill" data-s="5">⑥ 空板回收</div>
+      <div class="step-pill" data-s="0">① A端取板</div>
+      <div class="step-pill" data-s="1">② 转板对板</div>
+      <div class="step-pill" data-s="2">③ 顶-取推板</div>
+      <div class="step-pill" data-s="3">④ B端放带</div>
+      <div class="step-pill" data-s="4">⑤ 采收变空</div>
+      <div class="step-pill" data-s="5">⑥ 定植返A</div>
     </div>
     <div class="cp mu" style="margin-top:10px;display:flex;justify-content:space-between">
       <span>四连杆抓夹(401) &amp; 滚轮槽(201)</span>
@@ -304,14 +304,16 @@ export function createConsole(app, callbacks) {
       <text x="160" y="114" font-size="8" fill="${C.ink}">A端推入新苗 → B端顶出成菜</text>
     `;
 
-    // ---- Live "口"-Shaped Closed-Loop Flow Map SVG ----
+    // ---- Live "口"-Shaped Closed-Loop Flow Map SVG (tracks ONLY the active relay pair!) ----
     const mx = (x) => 141 + (x / 14.5) * 118;
     const mz = (z) => 74 + (z / 7.5) * 56;
     let dots = '';
-    for (let i = 0; i < 10; i++) {
-      const s = sampleLoop(loopPhase + i / 10);
-      const col = s.type === 'seedling' ? '#65b842' : s.type === 'mature' ? '#16a34a' : '#94a3b8';
-      dots += `<circle cx="${mx(s.x).toFixed(1)}" cy="${mz(s.z).toFixed(1)}" r="3.4" fill="${col}" stroke="#fff" stroke-width="0.9"/>`;
+    if (kin.newBoard.visible) {
+      dots += `<circle cx="${mx(kin.newBoard.x).toFixed(1)}" cy="${mz(kin.newBoard.z).toFixed(1)}" r="4.5" fill="#65b842" stroke="#fff" stroke-width="1.4"/>`;
+    }
+    if (kin.outBoard.visible) {
+      const col = kin.outBoard.stage === 'mature' ? '#16a34a' : kin.outBoard.stage === 'empty' ? '#94a3b8' : '#65b842';
+      dots += `<circle cx="${mx(kin.outBoard.x).toFixed(1)}" cy="${mz(kin.outBoard.z).toFixed(1)}" r="5.0" fill="${col}" stroke="${C.accent}" stroke-width="1.8"/>`;
     }
     let rackBars = '';
     for (let i = 0; i < 8; i++) {

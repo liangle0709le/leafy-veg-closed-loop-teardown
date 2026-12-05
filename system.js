@@ -235,10 +235,15 @@ export function createPatentSystem(clipPlane) {
     groups.boards.add(bu);
     activeTroughBoards.push({mesh: bu, baseZ: 3.60 - b * 1.19});
   }
-  // Dynamic board carried by Robot A (new seedling) & Robot B (harvested mature)
+  // Dynamic board 1: New seedling board carried by Robot A & pushed into active trough
   const newSeedlingBoard = makeBoardUnit('seedling');
-  const outMatureBoard = makeBoardUnit('mature');
-  groups.boards.add(newSeedlingBoard, outMatureBoard);
+  // Dynamic board 2: Relay board pulled out by Robot B (mature -> empty after Harvest -> seedling after Planting -> back to Robot A!)
+  const relayWrap = new THREE.Group();
+  const relayMature = makeBoardUnit('mature');
+  const relayEmpty = makeBoardUnit('empty');
+  const relaySeedling = makeBoardUnit('seedling');
+  relayWrap.add(relayMature, relayEmpty, relaySeedling);
+  groups.boards.add(newSeedlingBoard, relayWrap);
 
   // =====================================================================
   // 2. EXPANDED "口"-SHAPED CLOSED-LOOP CONVEYOR (601/602/603/604) + LOOP BOARDS
@@ -275,18 +280,6 @@ export function createPatentSystem(clipPlane) {
   groups.conveyor.add(new THREE.Mesh(mergeGeoms(cfrGeoms), matFrame));
   groups.conveyor.add(new THREE.Mesh(mergeGeoms(railGeoms), matRail));
   groups.conveyor.add(new THREE.Mesh(mergeGeoms(turnGeoms), matTurn));
-
-  // 10 Continuously Flowing Boards around the "口"-shaped conveyor loop!
-  const loopBoards = [];
-  for (let i = 0; i < 10; i++) {
-    const bSeed = makeBoardUnit('seedling');
-    const bMat  = makeBoardUnit('mature');
-    const bEmp  = makeBoardUnit('empty');
-    const wrap = new THREE.Group();
-    wrap.add(bSeed, bMat, bEmp);
-    groups.conveyor.add(wrap);
-    loopBoards.push({wrap, bSeed, bMat, bEmp, offset: i / 10});
-  }
 
   // =====================================================================
   // 3. INDUSTRIAL DUAL-HEAD GANTRY MANIPULATOR PLATFORMS (4-A South, 4-B North)
@@ -499,24 +492,17 @@ export function createPatentSystem(clipPlane) {
       tb.mesh.visible = zNow > -4.35; // once pushed out north end, handed over to outMatureBoard!
     }
 
-    // ---- Pose Carried New Seedling Board & Harvested Mature Board ----
+    // ---- Pose Carried New Seedling Board (Board 1) & Single Relay Board (Board 2) ----
     newSeedlingBoard.visible = kin.newBoard.visible;
     newSeedlingBoard.position.set(kin.newBoard.x, kin.newBoard.y, kin.newBoard.z);
     newSeedlingBoard.rotation.y = kin.newBoard.rotY;
 
-    outMatureBoard.visible = kin.outBoard.visible;
-    outMatureBoard.position.set(kin.outBoard.x, kin.outBoard.y, kin.outBoard.z);
-    outMatureBoard.rotation.y = kin.outBoard.rotY;
-
-    // ---- Pose 10 Boards Circulating Continuously Around "口"-Shaped Loop ----
-    for (const lb of loopBoards) {
-      const s = sampleLoop(loopPhase + lb.offset);
-      lb.wrap.position.set(s.x, DIMS.beltY + 0.005, s.z);
-      lb.wrap.rotation.y = s.rotY;
-      lb.bSeed.visible = s.type === 'seedling';
-      lb.bMat.visible = s.type === 'mature';
-      lb.bEmp.visible = s.type === 'empty';
-    }
+    relayWrap.visible = kin.outBoard.visible;
+    relayWrap.position.set(kin.outBoard.x, kin.outBoard.y, kin.outBoard.z);
+    relayWrap.rotation.y = kin.outBoard.rotY;
+    relayMature.visible = kin.outBoard.stage === 'mature';
+    relayEmpty.visible = kin.outBoard.stage === 'empty';
+    relaySeedling.visible = kin.outBoard.stage === 'seedling';
 
     // Hover highlights
     matRoller.emissive.setHex(highlightSub === 'troughs' ? 0x052e45 : 0x000000);
