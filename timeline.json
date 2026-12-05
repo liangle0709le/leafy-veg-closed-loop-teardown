@@ -1,0 +1,14 @@
+{
+  "duration": 22.0,
+  "fps": 30,
+  "beats": [
+    {"t": 0.0, "label": "hero_overview"},
+    {"t": 2.5, "label": "robotA_pick_rotate"},
+    {"t": 5.0, "label": "push_pull_relay"},
+    {"t": 7.8, "label": "harvest_zone"},
+    {"t": 10.2, "label": "washer_planting_zone"},
+    {"t": 12.6, "label": "cutaway_section"},
+    {"t": 16.4, "label": "exploded_view"},
+    {"t": 20.6, "label": "finale"}
+  ]
+}

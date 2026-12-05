@@ -162,6 +162,111 @@ async function boot() {
 
   stage.renderer.compile(stage.scene, stage.camera);
 
+  // Deterministic 22-second film capture mode when opened with ?render
+  const isRenderMode = new URLSearchParams(location.search).has('render') || !!window.__CAPTURE;
+  if (isRenderMode) {
+    const ss = (a, b, x) => {
+      const u = clamp((x - a) / (b - a), 0, 1);
+      return u * u * (3 - 2 * u);
+    };
+    const vLerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+    const CAM_KEYS = [
+      {t: 0.0, pos: [21, 15.5, 22], target: [0, 1.4, 0]},
+      {t: 3.0, pos: [10.5, 4.2, 10.8], target: [3.5, 1.5, 4.5]},
+      {t: 5.5, pos: [12.5, 5.4, 1.0], target: [3.5, 1.4, 0.0]},
+      {t: 7.5, pos: [11.0, 5.8, -9.5], target: [3.8, 1.4, -3.5]},
+      {t: 9.2, pos: [18.5, 6.2, 5.5], target: [12.5, 1.2, -0.4]},
+      {t: 11.4, pos: [-17.5, 6.4, 5.8], target: [-12.5, 1.1, -0.5]},
+      {t: 12.8, pos: [8.5, 4.8, 11.2], target: [0.5, 1.5, 2.0]},
+      {t: 16.0, pos: [12.0, 5.5, 10.5], target: [0.5, 1.6, 1.5]},
+      {t: 17.4, pos: [24, 18, 25], target: [0, 3.0, 0]},
+      {t: 20.2, pos: [-20, 17, 24], target: [0, 2.8, 0]},
+      {t: 22.0, pos: [20, 15, 22], target: [0, 1.4, 0]},
+    ];
+    const camAt = (t) => {
+      let i = 0;
+      while (i < CAM_KEYS.length - 2 && CAM_KEYS[i + 1].t < t) i++;
+      const a = CAM_KEYS[i], b = CAM_KEYS[i + 1];
+      const u = ss(a.t, b.t, t);
+      return {pos: vLerp(a.pos, b.pos, u), target: vLerp(a.target, b.target, u)};
+    };
+
+    window.DURATION = 22;
+    window.seek = (t) => {
+      const c = camAt(t);
+      stage.camera.position.set(...c.pos);
+      stage.controls.target.set(...c.target);
+      stage.controls.update();
+
+      // Cycle 1 runs 0..12.5s (complete single-board relay around the entire "口"-loop!)
+      // Cycle 2 continues smoothly 12.5..22.0s during cutaway & exploded showcase
+      const p = t < 12.5 ? t / 12.5 : ((t - 12.5) / 11.5) % 1;
+
+      const cutAmt = ss(12.6, 13.3, t) * (1 - ss(15.6, 16.3, t));
+      const cutZ = 12.0 - cutAmt * 9.4;
+      const ex = ss(16.4, 17.3, t) * (1 - ss(20.0, 21.0, t));
+
+      let curMode = 'solid';
+      let curView = 'hero';
+      let curWf = 'loop';
+      let cap = '01 · 专利 CN121587206A — “口”字形叶菜立体闭环栽培生产系统全貌';
+
+      if (t >= 2.5 && t < 5.0) {
+        curView = 'robotA';
+        curWf = 'load';
+        cap = '02 · A端四连杆机械手(4) — ①取板 → ②转板90° → ③对板对齐L型滚轮';
+      } else if (t >= 5.0 && t < 7.8) {
+        curView = 'pushpull';
+        curWf = 'pushpull';
+        cap = '03 · 双机械手“顶-取”协同(图9) — A端推入新苗板，B端空中接取顶出的成熟叶菜板';
+      } else if (t >= 7.8 && t < 10.2) {
+        curView = 'harvest';
+        cap = '04 · 东侧采收区 & 中央HMI(5) — 切根采收变为空定植板，准备回流清洗';
+      } else if (t >= 10.2 && t < 12.6) {
+        curView = 'planting';
+        cap = '05 · 西侧高压清洗槽 & 定植区(7) — 洗净定植嫩绿新幼苗，流回A端无缝循环';
+      } else if (t >= 12.6 && t < 16.4) {
+        curMode = 'cutaway';
+        cap = '06 · 剖切透视 — 7层“A”字栽培架(1)、L型滚轮导向结构(201)与金属封边定植板(301)';
+      } else if (t >= 16.4 && t < 20.6) {
+        curMode = 'exploded';
+        cap = '07 · 3D 垂直分层爆炸拆解 — 6大模块化子系统清晰呈现';
+      } else if (t >= 20.6) {
+        cap = '08 · 模块化·标准化·少人化 — 定植-栽培-采收一体闭环生产系统';
+      }
+
+      const kin = evaluatePatentCycle(p, curWf);
+      sys.update({
+        kin,
+        mode: curMode,
+        visibleSubs,
+        highlightSub: null,
+        dt: 1 / 30,
+        loopPhase: p,
+        exactExplode: ex,
+        exactCutZ: cutZ,
+      });
+      stage.render();
+      ui.update({
+        kin,
+        mode: curMode,
+        view: curView,
+        workflow: curWf,
+        visibleSubs,
+        showCallouts: true,
+        paused: false,
+        tourOn: true,
+        tourCaption: cap,
+        loopPhase: p,
+        stage,
+        anchors: sys.ANCHORS,
+      });
+    };
+    window.seek(0);
+    return;
+  }
+
   let lastTs = performance.now();
   let lastTourStepT = -1;
 

@@ -257,9 +257,9 @@ export function createPatentSystem(clipPlane) {
       cfrGeoms.push(boxGeo(lx - 0.03, lx + 0.03, 0, 0.65, cz - 0.28, cz - 0.24));
       cfrGeoms.push(boxGeo(lx - 0.03, lx + 0.03, 0, 0.65, cz + 0.24, cz + 0.28));
     }
-    // Wide Linear Running Rails (603) spaced +-0.82m around main belt
-    railGeoms.push(boxGeo(-10.2, 10.2, 0, 0.07, cz - 0.85, cz - 0.79));
-    railGeoms.push(boxGeo(-10.2, 10.2, 0, 0.07, cz + 0.79, cz + 0.85));
+    // Wide Linear Running Rails (603) spaced +-1.14m around main belt to match expanded gantry
+    railGeoms.push(boxGeo(-10.2, 10.2, 0, 0.07, cz - 1.17, cz - 1.11));
+    railGeoms.push(boxGeo(-10.2, 10.2, 0, 0.07, cz + 1.11, cz + 1.17));
   }
   for (const cx of [-11.2, 11.2]) {
     beltGeoms.push(boxGeo(cx - 0.26, cx + 0.26, 0.72, 0.78, -5.4, 5.4));
@@ -289,25 +289,25 @@ export function createPatentSystem(clipPlane) {
     const gantry = new THREE.Group();
     gantry.position.set(ACTIVE_RACK_X, 0, zBase);
 
-    // Heavy Gantry Frame (X: +-1.10, Z: +-0.82, Y: 0.07..3.55)
+    // Wide Industrial Gantry Frame (X: +-1.10, Z: +-1.14, Y: 0.07..3.55) so trolley stays 100% inside rails even at Z=+-4.73/4.79!
     const gGeoms = [], bogieGeoms = [];
     for (const dx of [-1.10, 0, 1.10]) {
-      for (const dz of [-0.82, 0.82]) {
+      for (const dz of [-1.14, 1.14]) {
         bogieGeoms.push(boxGeo(dx - 0.14, dx + 0.14, 0.07, 0.20, dz - 0.07, dz + 0.07));
         gGeoms.push(boxGeo(dx - 0.045, dx + 0.045, 0.20, 3.55, dz - 0.045, dz + 0.045));
       }
     }
-    for (const dz of [-0.82, 0.82]) {
+    for (const dz of [-1.14, 1.14]) {
       gGeoms.push(boxGeo(-1.15, 1.15, 3.47, 3.57, dz - 0.05, dz + 0.05));
     }
     for (const dx of [-1.10, 0, 1.10]) {
-      gGeoms.push(boxGeo(dx - 0.05, dx + 0.05, 3.47, 3.57, -0.87, 0.87));
+      gGeoms.push(boxGeo(dx - 0.05, dx + 0.05, 3.47, 3.57, -1.19, 1.19));
     }
     const gMesh = new THREE.Mesh(mergeGeoms(gGeoms), matRobot);
     gMesh.castShadow = true;
     gantry.add(gMesh, new THREE.Mesh(mergeGeoms(bogieGeoms), matDark));
 
-    // Overhead Z-traverse Trolley (moves freely in the 1.6m wide envelope!)
+    // Overhead Z-traverse Trolley (travels cleanly inside [-1.05, +1.05] along gantry rails!)
     const trolley = new THREE.Group();
     gantry.add(trolley);
     trolley.add(new THREE.Mesh(boxGeo(-0.22, 0.22, 3.28, 3.47, -0.24, 0.24), matDark));
@@ -333,13 +333,11 @@ export function createPatentSystem(clipPlane) {
     // Left & Right 4-Bar Parallel Clamping Jaws (animated open/close!)
     const buildJaw = (side) => {
       const j = new THREE.Group();
-      // Parallel linkage arms (405)
       const linkG = mergeGeoms([
         barGeo([0, 0.11, -0.10], [side * 0.07, 0.02, -0.10], 0.018, 0.014),
         barGeo([0, 0.11, 0.10], [side * 0.07, 0.02, 0.10], 0.018, 0.014),
       ]);
       j.add(new THREE.Mesh(linkG, matChrome));
-      // L-shaped clamping finger (4011 / 4012)
       j.add(new THREE.Mesh(boxGeo(side * 0.07 - 0.018, side * 0.07 + 0.018, -0.04, 0.05, -0.15, 0.15), matDark));
       j.add(new THREE.Mesh(boxGeo(side * 0.045 - 0.025, side * 0.045 + 0.025, -0.055, -0.035, -0.15, 0.15), matAct));
       return j;
@@ -348,14 +346,27 @@ export function createPatentSystem(clipPlane) {
     const jawR = buildJaw(1);
     wrist.add(jawL, jawR);
 
-    // Telescopic Extension Push Rod (402) + orange rubber pusher pad
-    const pushRod = new THREE.Group();
-    const prBar = new THREE.Mesh(barGeo([0, 0.06, 0], [0, 0.06, facingZ * 1.15], 0.028), matChrome);
-    const prPad = new THREE.Mesh(boxGeo(-0.09, 0.09, 0.01, 0.11, facingZ * 1.12, facingZ * 1.18), matAct);
-    pushRod.add(prBar, prPad);
-    wrist.add(pushRod);
+    // Rear-mounted Overhead Extension Push Rod (402) — pushes the REAR edge of the board cleanly without EVER intersecting it!
+    // Mounted on a rear actuator cylinder at Z_local = -facingZ * 0.62, overhead bar at Y = +0.15, drop-down pusher pad at Y = -0.14 (board level when wrist is raised +0.16m)
+    const pushMount = new THREE.Group();
+    const rearZ = -facingZ * 0.62;
+    pushMount.add(new THREE.Mesh(boxGeo(-0.07, 0.07, 0.12, 0.22, Math.min(0, rearZ), Math.max(0, rearZ)), matDark));
+    const pushSlide = new THREE.Group();
+    pushSlide.position.set(0, 0, rearZ);
+    // Drop-down pusher finger + rubber pad that touches the exact rear face of the board!
+    const pushHead = new THREE.Mesh(
+      mergeGeoms([
+        boxGeo(-0.025, 0.025, -0.16, 0.14, -0.025, 0.025),
+        boxGeo(-0.085, 0.085, -0.17, -0.10, -0.03, 0.03),
+      ]),
+      matAct,
+    );
+    const pushShaft = new THREE.Mesh(boxGeo(-0.018, 0.018, 0.13, 0.17, -0.02, 0.02), matChrome);
+    pushSlide.add(pushHead);
+    pushMount.add(pushSlide, pushShaft);
+    wrist.add(pushMount);
 
-    return {gantry, trolley, liftRods, wrist, jawL, jawR, pushRod, zBase};
+    return {gantry, trolley, liftRods, wrist, jawL, jawR, pushMount, pushSlide, pushShaft, rearZ, facingZ, zBase};
   }
 
   const robA = buildIndustrialManipulator(5.8, -1);  // South (pushes -Z northward into rack)
@@ -440,12 +451,20 @@ export function createPatentSystem(clipPlane) {
   };
   syncAnchors();
 
-  function update({kin, mode, visibleSubs, highlightSub, dt, loopPhase}) {
-    const targetEx = mode === 'exploded' ? 1.0 : 0.0;
-    explodeCur = lerp(explodeCur, targetEx, Math.min(1, dt * 6.0));
+  function update({kin, mode, visibleSubs, highlightSub, dt, loopPhase, exactExplode, exactCutZ}) {
+    if (exactExplode != null) {
+      explodeCur = exactExplode;
+    } else {
+      const targetEx = mode === 'exploded' ? 1.0 : 0.0;
+      explodeCur = lerp(explodeCur, targetEx, Math.min(1, dt * 6.0));
+    }
 
-    const targetCut = mode === 'cutaway' ? 2.6 : 12.0;
-    cutZCur = lerp(cutZCur, targetCut, Math.min(1, dt * 6.0));
+    if (exactCutZ != null) {
+      cutZCur = exactCutZ;
+    } else {
+      const targetCut = mode === 'cutaway' ? 2.6 : 12.0;
+      cutZCur = lerp(cutZCur, targetCut, Math.min(1, dt * 6.0));
+    }
     const activeCut = cutZCur < 10.0;
     clipPlane.constant = cutZCur;
     for (const m of clipMats) {
@@ -467,10 +486,15 @@ export function createPatentSystem(clipPlane) {
     robA.liftRods.position.y = kin.robotA.liftY + 0.28;
     robA.wrist.position.y = kin.robotA.liftY;
     robA.wrist.rotation.y = kin.robotA.rotY;
-    const jawSpreadA = lerp(0.11, 0.035, kin.robotA.grip); // visibly opens/clamps onto metal trim (301)!
+    const jawSpreadA = lerp(0.115, 0.032, kin.robotA.grip);
     robA.jawL.position.x = -jawSpreadA;
     robA.jawR.position.x = jawSpreadA;
-    robA.pushRod.scale.z = 0.20 + 0.92 * kin.robotA.pushStroke;
+    // Push rod slides forward from rearZ (+0.62) by stroke * 1.19m — contacts exact rear face of board!
+    const pushDistA = kin.robotA.pushStroke * 1.19;
+    robA.pushMount.visible = kin.robotA.pushStroke > 0.005;
+    robA.pushSlide.position.z = robA.rearZ + robA.facingZ * pushDistA;
+    robA.pushShaft.scale.z = Math.max(0.05, pushDistA / 0.04);
+    robA.pushShaft.position.z = robA.rearZ + robA.facingZ * (pushDistA * 0.5);
 
     // ---- Pose Robot B (North) ----
     robB.gantry.position.x = kin.robotB.x;
@@ -480,17 +504,17 @@ export function createPatentSystem(clipPlane) {
     robB.liftRods.position.y = kin.robotB.liftY + 0.28;
     robB.wrist.position.y = kin.robotB.liftY;
     robB.wrist.rotation.y = kin.robotB.rotY;
-    const jawSpreadB = lerp(0.11, 0.035, kin.robotB.grip);
+    const jawSpreadB = lerp(0.115, 0.032, kin.robotB.grip);
     robB.jawL.position.x = -jawSpreadB;
     robB.jawR.position.x = jawSpreadB;
-    robB.pushRod.scale.z = 0.18;
+    robB.pushMount.visible = false;
 
-    // ---- Pose Active Trough Boards (domino slide along L-rollers 201!) ----
-    for (const tb of activeTroughBoards) {
+    // ---- Pose Active Trough Boards (domino slide along L-rollers 201, exact handoff of slot 6 at p=0.43!) ----
+    activeTroughBoards.forEach((tb, idx) => {
       const zNow = tb.baseZ - kin.troughSlide;
       tb.mesh.position.z = zNow;
-      tb.mesh.visible = zNow > -4.35; // once pushed out north end, handed over to outMatureBoard!
-    }
+      tb.mesh.visible = !(idx === 6 && kin.slot6HandedOff);
+    });
 
     // ---- Pose Carried New Seedling Board (Board 1) & Single Relay Board (Board 2) ----
     newSeedlingBoard.visible = kin.newBoard.visible;

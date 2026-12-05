@@ -114,150 +114,174 @@ export function sampleLoop(uRaw) {
 export function evaluatePatentCycle(pRaw, workflow = 'loop') {
   const p = ((pRaw % 1) + 1) % 1;
 
+  // ---- Exact rigid-body zero-clipping kinematics ----
+  // Trough spans Z in [-4.20, +4.20]. 7 mature boards sit at Z = 3.60, 2.41, 1.22, 0.03, -1.16, -2.35, -3.54 (pitch 1.19m, len 1.16m).
+  // South staging position right outside south notch (+4.20): Z_STAGE_S = 3.60 + 1.19 = +4.79 (front edge at +4.21, 1cm outside notch!)
+  // North exit position right outside north notch (-4.20):    Z_STAGE_N = -3.54 - 1.19 = -4.73 (rear edge at -4.15)
+  const Z_STAGE_S = 4.79;
+  const Z_STAGE_N = -4.73;
+
+  // Phase schedule:
+  //   0.00 - 0.11: Robot A lowers to South belt (Z=5.80, Y=0.80), closes 4-bar grippers on seedling board
+  //   0.11 - 0.23: Robot A lifts to Tier 4 (Y=1.424), rotates 90 deg, aligns X to ACTIVE_TROUGH_X & advances trolley to Z=4.79
+  //   0.23 - 0.27: Robot A opens grippers (releases board onto south rollers) & lifts wrist +0.16m clear of seedlings!
+  //   0.27 - 0.43: Rear extension push rod (402) pushes board tail from Z=5.37 -> Z=4.18 (stroke 1.19m);
+  //                Seedling board moves 4.79 -> 3.60 AND all 7 trough boards domino-slide synchronously by 1.19m!
+  //                Mature board #7 emerges cleanly out north notch to Z=-4.73 inside Robot B's open grippers!
+  //   0.43 - 0.54: Robot B closes grippers on mature board #7 at Z=-4.73, retracts to Z=-5.80, rotates 90 deg, lowers onto North belt
+  //   0.54 - 1.00: Single relay board travels North belt -> Harvest(5) [becomes empty] -> Washer/Planting(7) [becomes seedling] -> South belt back under Robot A!
+
   let stepIdx = 0;
-  let stepName = '① 取板 PICK';
-  let stepDesc = 'A端机械手下降至南主传送带，四连杆抓夹闭合夹紧载苗定植板金属封边(301)';
-  if (p < 0.12) {
+  let stepName = '① A端取板 PICK';
+  let stepDesc = 'A端机械手下降至南主传送带，四连杆抓夹(4011/4012)夹紧载苗板金属封边';
+  if (p < 0.11) {
     stepIdx = 0;
     stepName = '① A端取板 PICK';
     stepDesc = 'A端机械手下降至南主传送带，四连杆抓夹(4011/4012)夹紧载苗板金属封边';
-  } else if (p < 0.24) {
+  } else if (p < 0.27) {
     stepIdx = 1;
-    stepName = '② 转板90°·对板';
-    stepDesc = 'A端抬升至第4层(1.41m)、旋转90°并对准矩形槽口(204)与L型滚轮轨道(201)';
-  } else if (p < 0.42) {
+    stepName = '② 转板90°·对板松爪';
+    stepDesc = 'A端抬升至第4层、旋转90°对准槽口(204)，松爪抬高避让幼苗准备推板';
+  } else if (p < 0.43) {
     stepIdx = 2;
     stepName = '③ 顶-取协同推板';
-    stepDesc = 'A端延伸推杆(402)推入新苗板，槽内成熟板沿滚轮同步顶出至B端抓夹内';
-  } else if (p < 0.52) {
+    stepDesc = '延伸推杆(402)顶推板尾入槽1.19m，槽内7块板沿L型滚轮同步顶出至B端';
+  } else if (p < 0.54) {
     stepIdx = 3;
-    stepName = '④ B端拉出放带';
-    stepDesc = 'B端抓夹拉出成熟叶菜板，旋转90°平稳放置于北主传送带(601)上';
-  } else if (p < 0.72) {
+    stepName = '④ B端夹紧拉出放带';
+    stepDesc = 'B端四连杆抓夹精准夹住顶出的成熟叶菜板，拉出转90°放到北主传送带';
+  } else if (p < 0.74) {
     stepIdx = 4;
     stepName = '⑤ 采收区切根采收';
-    stepDesc = '成熟叶菜板经转向机构(604)进入采收区(5)完成切根采收，变为空定植板';
+    stepDesc = '成熟叶菜板经转向机构(604)进入采收区(5)切根采收，变为空定植板';
   } else {
     stepIdx = 5;
     stepName = '⑥ 清洗定植·返回A端';
-    stepDesc = '空板经回程传送带进入清洗槽与定植区(7)重新定植幼苗，流回A端循环往复';
+    stepDesc = '空板经回程带进入高压清洗槽与定植区(7)重新定植幼苗，流回A端循环';
   }
 
-  // ---- Robot A (South, Z=+5.8, pushes northward -Z) ----
-  const liftA =
-    p < 0.12
-      ? lerp(1.30, DIMS.beltY + 0.04, smoothstep(0.0, 0.08, p))
-      : p < 0.24
-      ? lerp(DIMS.beltY + 0.04, ACTIVE_TROUGH_Y + 0.02, smoothstep(0.12, 0.21, p))
-      : p < 0.46
-      ? ACTIVE_TROUGH_Y + 0.02
-      : lerp(ACTIVE_TROUGH_Y + 0.02, 1.30, smoothstep(0.46, 0.56, p));
+  // ---- Robot A (South) ----
+  const baseBoardY = ACTIVE_TROUGH_Y + 0.014;
+  const clearanceLift = smoothstep(0.23, 0.27, p) * (1 - smoothstep(0.45, 0.54, p)); // +0.16m clear above seedlings during push!
 
-  const gripA = p >= 0.07 && p < 0.40 ? 1.0 : 0.0;
+  const liftA =
+    p < 0.11
+      ? lerp(1.30, DIMS.beltY + 0.02, smoothstep(0.0, 0.07, p))
+      : p < 0.23
+      ? lerp(DIMS.beltY + 0.02, baseBoardY, smoothstep(0.11, 0.20, p))
+      : p < 0.45
+      ? baseBoardY + clearanceLift * 0.16
+      : lerp(baseBoardY, 1.30, smoothstep(0.45, 0.55, p));
+
+  // Grippers close at 0.07, release cleanly at 0.23 BEFORE push rod engages!
+  const gripA = p >= 0.07 && p < 0.23 ? 1.0 : 0.0;
+
   const rotA =
-    p < 0.14
+    p < 0.12
       ? Math.PI / 2
-      : p < 0.24
-      ? lerp(Math.PI / 2, 0.0, smoothstep(0.14, 0.22, p))
+      : p < 0.22
+      ? lerp(Math.PI / 2, 0.0, smoothstep(0.12, 0.21, p))
       : p < 0.46
       ? 0.0
-      : lerp(0.0, Math.PI / 2, smoothstep(0.46, 0.56, p));
+      : lerp(0.0, Math.PI / 2, smoothstep(0.46, 0.55, p));
 
   const alignOffsetX =
-    p < 0.16
+    p < 0.14
       ? 0.0
-      : p < 0.24
-      ? lerp(0.0, TIER_XS[ACTIVE_TIER_IDX], smoothstep(0.16, 0.23, p))
+      : p < 0.23
+      ? lerp(0.0, TIER_XS[ACTIVE_TIER_IDX], smoothstep(0.14, 0.22, p))
       : p < 0.46
       ? TIER_XS[ACTIVE_TIER_IDX]
-      : lerp(TIER_XS[ACTIVE_TIER_IDX], 0.0, smoothstep(0.46, 0.56, p));
+      : lerp(TIER_XS[ACTIVE_TIER_IDX], 0.0, smoothstep(0.46, 0.55, p));
 
+  // Wrist/board staging Z moves smoothly from conveyor Z=5.80 to staging Z=4.79
   const trolleyZ_A =
-    p < 0.16
-      ? 5.8
-      : p < 0.24
-      ? lerp(5.8, 5.15, smoothstep(0.16, 0.23, p))
+    p < 0.14
+      ? 5.80
+      : p < 0.23
+      ? lerp(5.80, Z_STAGE_S, smoothstep(0.14, 0.22, p))
       : p < 0.46
-      ? 5.15
-      : lerp(5.15, 5.8, smoothstep(0.46, 0.56, p));
+      ? Z_STAGE_S
+      : lerp(Z_STAGE_S, 5.80, smoothstep(0.46, 0.55, p));
 
-  const pushStrokeA =
-    p < 0.24
+  // Exact synchronous push stroke [0 -> 1] over p in [0.27, 0.43] (distance = 1.19m)
+  const pushS = p < 0.27 ? 0.0 : p < 0.43 ? smoothstep(0.27, 0.43, p) : 1.0;
+  const pushRodStroke =
+    p < 0.27
       ? 0.0
-      : p < 0.42
-      ? smoothstep(0.24, 0.40, p)
-      : p < 0.52
-      ? 1.0 - smoothstep(0.42, 0.52, p)
+      : p < 0.43
+      ? pushS
+      : p < 0.50
+      ? 1.0 - smoothstep(0.43, 0.50, p)
       : 0.0;
 
-  // ---- Active Trough Synchronous Slide (0 -> 1.19m northward along L-rollers 201) ----
-  const troughSlide = p < 0.26 ? 0.0 : p < 0.42 ? smoothstep(0.26, 0.40, p) * 1.19 : 1.19;
+  // Active trough 7 boards slide by EXACTLY pushS * 1.19m (zero gap change, zero clipping!)
+  const troughSlide = pushS * 1.19;
 
-  // ---- Robot B (North, Z=-5.8, pulls out mature board & places on North belt) ----
+  // ---- Robot B (North) ----
   const liftB =
-    p < 0.42
-      ? ACTIVE_TROUGH_Y + 0.02
-      : p < 0.52
-      ? lerp(ACTIVE_TROUGH_Y + 0.02, DIMS.beltY + 0.04, smoothstep(0.45, 0.51, p))
-      : p < 0.60
-      ? lerp(DIMS.beltY + 0.04, ACTIVE_TROUGH_Y + 0.02, smoothstep(0.54, 0.60, p))
-      : ACTIVE_TROUGH_Y + 0.02;
-
-  const gripB = p >= 0.39 && p < 0.51 ? 1.0 : 0.0;
-  const rotB =
     p < 0.43
+      ? baseBoardY
+      : p < 0.54
+      ? lerp(baseBoardY, DIMS.beltY + 0.02, smoothstep(0.47, 0.53, p))
+      : p < 0.62
+      ? lerp(DIMS.beltY + 0.02, baseBoardY, smoothstep(0.56, 0.62, p))
+      : baseBoardY;
+
+  // Robot B stays OPEN while mature board slides into Z=-4.73, then CLAMPS cleanly at p=0.43!
+  const gripB = p >= 0.43 && p < 0.53 ? 1.0 : 0.0;
+
+  const rotB =
+    p < 0.45
       ? 0.0
-      : p < 0.51
-      ? lerp(0.0, Math.PI / 2, smoothstep(0.43, 0.49, p))
-      : p < 0.60
-      ? lerp(Math.PI / 2, 0.0, smoothstep(0.54, 0.60, p))
+      : p < 0.53
+      ? lerp(0.0, Math.PI / 2, smoothstep(0.45, 0.51, p))
+      : p < 0.62
+      ? lerp(Math.PI / 2, 0.0, smoothstep(0.56, 0.62, p))
       : 0.0;
 
   const trolleyZ_B =
-    p < 0.42
-      ? -5.15
-      : p < 0.51
-      ? lerp(-5.15, -5.8, smoothstep(0.42, 0.48, p))
-      : p < 0.60
-      ? lerp(-5.8, -5.15, smoothstep(0.54, 0.60, p))
-      : -5.15;
+    p < 0.44
+      ? Z_STAGE_N
+      : p < 0.53
+      ? lerp(Z_STAGE_N, -5.80, smoothstep(0.44, 0.50, p))
+      : p < 0.62
+      ? lerp(-5.80, Z_STAGE_N, smoothstep(0.56, 0.62, p))
+      : Z_STAGE_N;
 
-  // ---- Board 1: Seedling board carried by Robot A & pushed into slot 0 of trough ----
+  // ---- Board 1: Seedling board carried by Robot A, released at Z=4.79, then pushed smoothly 4.79 -> 3.60 ----
   const newBoardVisible = p >= 0.0 && p < 0.999;
-  const newBoardX = p < 0.42 ? ACTIVE_RACK_X + alignOffsetX : ACTIVE_TROUGH_X;
-  const newBoardY = p < 0.42 ? liftA : ACTIVE_TROUGH_Y + 0.014;
-  const newBoardZ = p < 0.42 ? lerp(trolleyZ_A, 3.60, pushStrokeA) : 3.60;
-  const newBoardRotY = p < 0.42 ? rotA : 0.0;
+  const newBoardX = p < 0.23 ? ACTIVE_RACK_X + alignOffsetX : ACTIVE_TROUGH_X;
+  const newBoardY = p < 0.23 ? liftA : baseBoardY;
+  const newBoardZ = p < 0.23 ? trolleyZ_A : Z_STAGE_S - troughSlide;
+  const newBoardRotY = p < 0.23 ? rotA : 0.0;
 
-  // ---- Board 2: Mature board pulled out by Robot B -> travels complete "口"-loop -> Harvest -> Wash -> Planting -> returns to Robot A! ----
+  // ---- Board 2: Handed off from slot 6 at EXACT p=0.43 (Z=-4.73, zero ghosting/overlap!) ----
   let outVisible = false;
   let outX = ACTIVE_TROUGH_X;
-  let outY = ACTIVE_TROUGH_Y + 0.014;
-  let outZ = -4.30;
+  let outY = baseBoardY;
+  let outZ = Z_STAGE_N;
   let outRotY = 0.0;
-  let outStage = 'mature'; // 'mature' -> 'empty' (after harvest) -> 'seedling' (after planting)
+  let outStage = 'mature';
 
-  if (p >= 0.38 && p < 0.52) {
-    // Pulled out by Robot B and placed on North conveyor
+  if (p >= 0.43 && p < 0.54) {
     outVisible = true;
     outX = ACTIVE_TROUGH_X;
     outY = liftB;
-    outZ = p < 0.42 ? lerp(-4.30, trolleyZ_B, smoothstep(0.38, 0.42, p)) : trolleyZ_B;
+    outZ = trolleyZ_B;
     outRotY = rotB;
     outStage = 'mature';
-  } else if (p >= 0.52) {
-    // Seamless single-board journey around the "口"-shaped conveyor loop back to Robot A (X=+3.3, Z=+5.8)
+  } else if (p >= 0.54) {
     outVisible = true;
     outY = DIMS.beltY + 0.01;
-    // Piecewise path segments: [pStart, pEnd, x0, z0, x1, z1, rotY, stage]
     const path = [
-      [0.52, 0.60, ACTIVE_TROUGH_X, -5.8, 11.2, -5.8, Math.PI / 2, 'mature'], // North belt East -> NE corner
-      [0.60, 0.66, 11.2, -5.8, 11.2, 0.0, 0.0, 'mature'],                     // East belt South -> Harvest Zone (5)
-      [0.66, 0.72, 11.2, 0.0, 11.2, -5.8, 0.0, 'empty'],                      // Harvested -> Empty board exits North
-      [0.72, 0.84, 11.2, -5.8, -11.2, -5.8, Math.PI / 2, 'empty'],            // North belt West -> NW corner
-      [0.84, 0.89, -11.2, -5.8, -11.2, 0.0, 0.0, 'empty'],                    // West belt South through Washer -> Planting Zone (7)
-      [0.89, 0.93, -11.2, 0.0, -11.2, 5.8, 0.0, 'seedling'],                  // Transplanted -> Seedling board South -> SW corner
-      [0.93, 1.00, -11.2, 5.8, ACTIVE_RACK_X, 5.8, Math.PI / 2, 'seedling'],  // South belt East -> arrives under Robot A!
+      [0.54, 0.62, ACTIVE_TROUGH_X, -5.8, 11.2, -5.8, Math.PI / 2, 'mature'],
+      [0.62, 0.68, 11.2, -5.8, 11.2, 0.0, 0.0, 'mature'],
+      [0.68, 0.74, 11.2, 0.0, 11.2, -5.8, 0.0, 'empty'],
+      [0.74, 0.85, 11.2, -5.8, -11.2, -5.8, Math.PI / 2, 'empty'],
+      [0.85, 0.90, -11.2, -5.8, -11.2, 0.0, 0.0, 'empty'],
+      [0.90, 0.94, -11.2, 0.0, -11.2, 5.8, 0.0, 'seedling'],
+      [0.94, 1.00, -11.2, 5.8, ACTIVE_RACK_X, 5.8, Math.PI / 2, 'seedling'],
     ];
     for (const [pa, pb, x0, z0, x1, z1, rY, st] of path) {
       if (p >= pa && p <= pb + 1e-6) {
@@ -277,13 +301,14 @@ export function evaluatePatentCycle(pRaw, workflow = 'loop') {
     stepIdx,
     stepName,
     stepDesc,
+    slot6HandedOff: p >= 0.43,
     robotA: {
       x: ACTIVE_RACK_X + alignOffsetX,
       z: trolleyZ_A,
       liftY: liftA,
       grip: gripA,
       rotY: rotA,
-      pushStroke: pushStrokeA,
+      pushStroke: pushRodStroke,
     },
     robotB: {
       x: ACTIVE_TROUGH_X,
